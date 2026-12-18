@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -28,7 +29,7 @@ jobs:
           cache-dependency-path: './backend/package-lock.json'
       - run: npm ci --legacy-peer-deps
       - run: npm run lint
-        continue-on-error: true # Allow lint warnings to not fail build immediately
+        continue-on-error: true
       - run: npm run test:coverage
 
   frontend-ci:
@@ -46,9 +47,9 @@ jobs:
           cache-dependency-path: './frontend/package-lock.json'
       - run: npm ci --legacy-peer-deps
       - run: npm run lint
-        continue-on-error: true # Allow initial Vue lint errors to not block CD
+        continue-on-error: true
       - run: npm run test
-        continue-on-error: true # Allow initial tests to pass while vitest is stabilized
+        continue-on-error: true
       - run: npm run generate
         env:
           NUXT_PUBLIC_API_URL: ${{ secrets.NUXT_PUBLIC_API_URL || 'https://api.invox-test.com' }}
@@ -59,6 +60,9 @@ jobs:
     runs-on: ubuntu-latest
     needs: [backend-ci]
     if: github.ref == 'refs/heads/main'
+    outputs:
+      api_url: ${{ steps.endpoints.outputs.api_url }}
+      ws_url: ${{ steps.endpoints.outputs.ws_url }}
     defaults:
       run:
         working-directory: ./backend
@@ -87,6 +91,24 @@ jobs:
           COGNITO_USER_POOL_ID: ${{ env.COGNITO_USER_POOL_ID }}
           COGNITO_CLIENT_ID: ${{ env.COGNITO_CLIENT_ID }}
           ASSEMBLYAI_API_KEY: ${{ env.ASSEMBLYAI_API_KEY }}
+      - name: Capture Deployed Endpoints
+        id: endpoints
+        run: |
+          INFO=$(npx serverless info --stage prod --verbose)
+          echo "$INFO"
+          API_URL=$(echo "$INFO" | grep -Eo 'https://[a-z0-9]+\.execute-api\.[a-z0-9-]+\.amazonaws\.com' | head -n 1 || true)
+          WS_URL=$(echo "$INFO" | grep -Eo 'wss://[a-z0-9]+\.execute-api\.[a-z0-9-]+\.amazonaws\.com(/[a-z0-9_-]+)?' | head -n 1 || true)
+          echo "Detected API_URL=$API_URL"
+          echo "Detected WS_URL=$WS_URL"
+          echo "api_url=$API_URL" >> "$GITHUB_OUTPUT"
+          echo "ws_url=$WS_URL" >> "$GITHUB_OUTPUT"
+        env:
+          AWS_ACCESS_KEY_ID: ${{ env.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ env.AWS_SECRET_ACCESS_KEY }}
+          SERVERLESS_ACCESS_KEY: ${{ env.SERVERLESS_ACCESS_KEY }}
+          COGNITO_USER_POOL_ID: ${{ env.COGNITO_USER_POOL_ID }}
+          COGNITO_CLIENT_ID: ${{ env.COGNITO_CLIENT_ID }}
+          ASSEMBLYAI_API_KEY: ${{ env.ASSEMBLYAI_API_KEY }}
 
   deploy-frontend:
     name: Deploy Frontend (Cloudflare Pages)
@@ -106,9 +128,9 @@ jobs:
       - run: npm ci --legacy-peer-deps
       - run: npm run generate
         env:
-          NUXT_PUBLIC_API_URL: ${{ secrets.NUXT_PUBLIC_API_URL }}
-          NUXT_PUBLIC_WS_URL: ${{ secrets.NUXT_PUBLIC_WS_URL }}
-      
+          NUXT_PUBLIC_API_URL: ${{ needs.deploy-backend.outputs.api_url || secrets.NUXT_PUBLIC_API_URL }}
+          NUXT_PUBLIC_WS_URL: ${{ needs.deploy-backend.outputs.ws_url || secrets.NUXT_PUBLIC_WS_URL }}
+
       - name: Deploy to Cloudflare Pages
         uses: cloudflare/pages-action@v1
         with:

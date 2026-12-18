@@ -40,10 +40,8 @@ export const handler = async (event: any) => {
     console.error("Presigned URL Critical Error:", error);
     return {
       statusCode: 500,
-      body: JSON.stringify({ 
-        message: "Error generating upload URL", 
-        error: error.message,
-        stack: error.stack
+      body: JSON.stringify({
+        message: "Error generating upload URL",
       }),
     };
   }

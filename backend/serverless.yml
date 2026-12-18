@@ -89,6 +89,13 @@ resources:
     # - invox-backend-dev-connections
 
 functions:
+  health:
+    handler: src/functions/health.handler
+    events:
+      - httpApi:
+          path: /health
+          method: GET
+
   register:
     handler: src/functions/auth/register.handler
     events:
@@ -169,5 +176,4 @@ functions:
       - websocket:
           route: $disconnect
 
-# Fix CloudFormation Lock - Redeploying...
 
