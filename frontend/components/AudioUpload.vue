@@ -69,11 +69,11 @@ const upload = async () => {
     });
     console.log('[Upload 4] S3 PUT result:', s3Res);
 
-    message.value = 'Upload successful! Transcription is processing in the background...';
+    message.value = 'Upload successful! Transcribing in the background — history will refresh automatically...';
     file.value = null;
-    
-    // Emit refresh to trigger latest history logic
-    emit('refresh');
+
+    // Emit refresh with fileId so history polls until transcription appears
+    emit('refresh', fileId);
 
   } catch (err) {
     console.error(err);

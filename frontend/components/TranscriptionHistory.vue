@@ -2,10 +2,15 @@
   <div class="bg-white p-6 rounded shadow">
     <div class="flex justify-between items-center mb-6">
       <h2 class="text-xl font-bold text-text-main">Transcription History</h2>
-      <button @click="loadHistory(null)" class="text-sm bg-gray-100 hover:bg-gray-200 text-gray-700 py-1 px-3 rounded flex items-center transition-colors">
+      <div class="flex items-center space-x-3">
+        <span v-if="polling" class="text-xs text-brand-primary animate-pulse font-medium">
+          Processing audio...
+        </span>
+        <button @click="loadHistory(null)" class="text-sm bg-gray-100 hover:bg-gray-200 text-gray-700 py-1 px-3 rounded flex items-center transition-colors">
         <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
         Refresh
       </button>
+      </div>
     </div>
 
     <div v-if="loading && items.length === 0" class="text-center py-8 text-gray-500">
@@ -42,13 +47,42 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, onBeforeUnmount } from 'vue';
 const config = useRuntimeConfig();
 const { fetchWithAuth } = useApi();
 const userId = useCookie('userId');
 const items = ref([]);
 const lastKey = ref('');
 const loading = ref(false);
+const polling = ref(false);
+let pollTimer = null;
+
+const stopPolling = () => {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+  polling.value = false;
+};
+
+const waitForFile = (fileId) => {
+  stopPolling();
+  polling.value = true;
+  let attempts = 0;
+  const maxAttempts = 20; // ~80s total
+
+  const check = async () => {
+    attempts++;
+    await loadHistory(null);
+    const found = items.value.some((item) => item.id === fileId);
+    if (found || attempts >= maxAttempts) {
+      stopPolling();
+    }
+  };
+
+  check();
+  pollTimer = setInterval(check, 4000);
+};
 
 const loadHistory = async (key = null) => {
   if (!userId.value) return; 
@@ -96,6 +130,10 @@ onMounted(() => {
   loadHistory(null);
 });
 
-// Expose internal function to parent
-defineExpose({ loadHistory });
+onBeforeUnmount(() => {
+  stopPolling();
+});
+
+// Expose internal functions to parent
+defineExpose({ loadHistory, waitForFile });
 </script>

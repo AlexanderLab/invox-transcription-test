@@ -48,9 +48,13 @@ const logout = () => {
   router.push('/login');
 };
 
-const fetchHistory = () => {
+const fetchHistory = (pendingFileId = null) => {
   if (historyRef.value) {
-    historyRef.value.loadHistory();
+    if (pendingFileId) {
+      historyRef.value.waitForFile(pendingFileId);
+    } else {
+      historyRef.value.loadHistory();
+    }
   }
 };
 </script>
