@@ -1,7 +1,22 @@
 <template>
   <div class="bg-white p-6 rounded shadow border-l-4" :class="isRecording ? 'border-red-500' : 'border-brand-primary'">
-    <h2 class="text-xl font-bold mb-4 text-text-main">Live Microphone Transcription</h2>
-    <p class="text-sm text-gray-500 mb-4">Record your voice to generate text in real-time.</p>
+    <h2 class="text-xl font-bold mb-2 text-text-main">Live Microphone Transcription</h2>
+    <p class="text-sm text-gray-500 mb-4">Record your voice to generate text in real-time (Spanish &amp; English).</p>
+
+    <!-- Microphone selector -->
+    <div v-if="audioDevices.length > 0" class="mb-3">
+      <label class="block text-xs font-semibold text-gray-600 mb-1">Microphone</label>
+      <select
+        v-model="selectedDeviceId"
+        :disabled="isRecording || loading"
+        class="w-full text-xs border border-gray-300 rounded px-2.5 py-1.5 text-gray-700 bg-white disabled:opacity-60"
+      >
+        <option value="">System Default Microphone</option>
+        <option v-for="device in audioDevices" :key="device.deviceId" :value="device.deviceId">
+          {{ device.label || `Microphone (${device.deviceId.slice(0, 8)})` }}
+        </option>
+      </select>
+    </div>
 
     <div class="mb-4">
       <button v-if="!isRecording" @click="startRecording" :disabled="loading" class="w-full bg-brand-primary hover:bg-brand-secondary text-white font-bold py-2 px-4 rounded transition-colors disabled:opacity-50">
@@ -12,12 +27,15 @@
       </button>
     </div>
 
-    <div v-if="isRecording" class="mb-3 flex items-center space-x-2 text-xs text-gray-600">
-      <span class="inline-block w-2 h-2 rounded-full bg-red-500 animate-ping"></span>
-      <span>Listening...</span>
-      <div class="flex-1 h-2 bg-gray-200 rounded overflow-hidden">
-        <div class="h-full bg-brand-primary transition-all duration-75" :style="{ width: `${Math.min(100, micLevel)}%` }"></div>
+    <div v-if="isRecording" class="mb-3 space-y-1">
+      <div class="flex items-center space-x-2 text-xs text-gray-600">
+        <span class="inline-block w-2 h-2 rounded-full bg-red-500 animate-ping"></span>
+        <span>Listening...</span>
+        <div class="flex-1 h-2 bg-gray-200 rounded overflow-hidden">
+          <div class="h-full bg-brand-primary transition-all duration-75" :style="{ width: `${Math.min(100, micLevel)}%` }"></div>
+        </div>
       </div>
+      <p v-if="activeDeviceLabel" class="text-[11px] text-gray-400 truncate">Input: {{ activeDeviceLabel }}</p>
     </div>
 
     <div class="bg-surface-tint p-4 rounded min-h-[100px] border border-gray-200">
@@ -41,7 +59,7 @@
 </template>
 
 <script setup>
-import { ref, onBeforeUnmount } from 'vue';
+import { ref, onMounted, onBeforeUnmount } from 'vue';
 
 const isRecording = ref(false);
 const loading = ref(false);
@@ -50,13 +68,16 @@ const currentPartial = ref('');
 const saved = ref(false);
 const errorMessage = ref('');
 const micLevel = ref(0);
+const audioDevices = ref([]);
+const selectedDeviceId = ref('');
+const activeDeviceLabel = ref('');
 
 let socket = null;
 let audioContext = null;
 let mediaStream = null;
-let processor = null;
+let workletNode = null;
+let workletBlobUrl = null;
 let source = null;
-let gainNode = null;
 let sessionReady = false;
 let lastFinalTurnOrder = -1;
 
@@ -64,34 +85,72 @@ const { fetchWithAuth } = useApi();
 const userId = useCookie('userId');
 const emit = defineEmits(['refresh']);
 
-const downsampleTo16k = (input, inputRate) => {
-  if (inputRate === 16000) return input;
-  const ratio = inputRate / 16000;
-  const outputLength = Math.floor(input.length / ratio);
-  const output = new Float32Array(outputLength);
-  for (let i = 0; i < outputLength; i++) {
-    const start = Math.floor(i * ratio);
-    const end = Math.min(Math.floor((i + 1) * ratio), input.length);
-    let sum = 0;
-    for (let j = start; j < end; j++) sum += input[j];
-    output[i] = sum / Math.max(1, end - start);
+// Inline AudioWorklet processor: downsamples native mic rate -> 16kHz PCM16 in exact 100ms (1600-sample) chunks
+const WORKLET_CODE = `
+class Pcm16WorkletProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.targetRate = 16000;
+    this.chunkSize = 1600; // 100ms at 16kHz
+    this.buffer = [];
+    this.carry = 0;
   }
-  return output;
+
+  process(inputs) {
+    const input = inputs[0];
+    if (!input || !input[0] || input[0].length === 0) return true;
+    const channel = input[0];
+
+    let sumSq = 0;
+    for (let i = 0; i < channel.length; i++) {
+      sumSq += channel[i] * channel[i];
+    }
+    const rms = Math.sqrt(sumSq / channel.length);
+
+    const ratio = sampleRate / this.targetRate;
+    let pos = this.carry;
+    while (pos < channel.length) {
+      const idx = Math.floor(pos);
+      const s = Math.max(-1, Math.min(1, channel[idx]));
+      this.buffer.push(s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff));
+      pos += ratio;
+    }
+    this.carry = pos - channel.length;
+
+    while (this.buffer.length >= this.chunkSize) {
+      const chunk = new Int16Array(this.buffer.splice(0, this.chunkSize));
+      this.port.postMessage({ pcm: chunk.buffer, rms }, [chunk.buffer]);
+    }
+
+    return true;
+  }
+}
+registerProcessor('pcm16-worklet-processor', Pcm16WorkletProcessor);
+`;
+
+const loadAudioDevices = async () => {
+  if (!navigator?.mediaDevices?.enumerateDevices) return;
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    audioDevices.value = devices.filter((d) => d.kind === 'audioinput');
+  } catch {
+    // ignore permission errors before first getUserMedia
+  }
 };
 
 const cleanupAudio = () => {
-  if (processor) {
-    processor.onaudioprocess = null;
-    processor.disconnect();
-    processor = null;
+  if (workletNode) {
+    workletNode.port.onmessage = null;
+    workletNode.disconnect();
+    workletNode = null;
+  }
+  if (workletBlobUrl) {
+    URL.revokeObjectURL(workletBlobUrl);
+    workletBlobUrl = null;
   }
   if (source) {
     source.disconnect();
     source = null;
-  }
-  if (gainNode) {
-    gainNode.disconnect();
-    gainNode = null;
   }
   if (mediaStream) {
     mediaStream.getTracks().forEach((track) => track.stop());
@@ -102,6 +161,7 @@ const cleanupAudio = () => {
     audioContext = null;
   }
   micLevel.value = 0;
+  activeDeviceLabel.value = '';
 };
 
 const startRecording = async () => {
@@ -114,14 +174,20 @@ const startRecording = async () => {
   lastFinalTurnOrder = -1;
 
   try {
-    // Request mic & create/resume AudioContext directly inside click gesture
-    mediaStream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-      },
-    });
+    const audioConstraints = {
+      channelCount: 1,
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: true,
+    };
+    if (selectedDeviceId.value) {
+      audioConstraints.deviceId = { exact: selectedDeviceId.value };
+    }
+
+    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+    const track = mediaStream.getAudioTracks()[0];
+    activeDeviceLabel.value = track?.label || '';
+    await loadAudioDevices();
 
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     audioContext = new AudioCtx();
@@ -129,13 +195,19 @@ const startRecording = async () => {
       await audioContext.resume();
     }
 
+    // Register AudioWorklet module
+    const blob = new Blob([WORKLET_CODE], { type: 'application/javascript' });
+    workletBlobUrl = URL.createObjectURL(blob);
+    await audioContext.audioWorklet.addModule(workletBlobUrl);
+
     const res = await fetchWithAuth('/auth/ai-token');
     const token = res?.token;
     if (!token) {
       throw new Error('Could not obtain temporary transcription token.');
     }
 
-    const wsUrl = `wss://streaming.assemblyai.com/v3/ws?sample_rate=16000&speech_model=u3-rt-pro&format_turns=true&token=${encodeURIComponent(token)}`;
+    // universal-streaming-multilingual gives instant live partial transcripts in Spanish & English
+    const wsUrl = `wss://streaming.assemblyai.com/v3/ws?sample_rate=16000&speech_model=universal-streaming-multilingual&format_turns=true&token=${encodeURIComponent(token)}`;
     socket = new WebSocket(wsUrl);
     socket.binaryType = 'arraybuffer';
 
@@ -144,35 +216,22 @@ const startRecording = async () => {
       loading.value = false;
 
       source = audioContext.createMediaStreamSource(mediaStream);
-      processor = audioContext.createScriptProcessor(4096, 1, 1);
-      // Keep graph active without audible loopback echo
-      gainNode = audioContext.createGain();
-      gainNode.gain.value = 0;
+      workletNode = new AudioWorkletNode(audioContext, 'pcm16-worklet-processor', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        channelCount: 1,
+      });
 
-      const inputSampleRate = audioContext.sampleRate;
-
-      processor.onaudioprocess = (e) => {
-        const inputData = e.inputBuffer.getChannelData(0);
-
-        // Compute visual mic level
-        let sumSq = 0;
-        for (let i = 0; i < inputData.length; i++) sumSq += inputData[i] * inputData[i];
-        micLevel.value = Math.round(Math.sqrt(sumSq / inputData.length) * 350);
-
+      workletNode.port.onmessage = (event) => {
+        const { pcm, rms } = event.data;
+        micLevel.value = Math.round(rms * 400);
         if (!socket || socket.readyState !== WebSocket.OPEN || !sessionReady) return;
-
-        const samples16k = downsampleTo16k(inputData, inputSampleRate);
-        const pcm16 = new Int16Array(samples16k.length);
-        for (let i = 0; i < samples16k.length; i++) {
-          const s = Math.max(-1, Math.min(1, samples16k[i]));
-          pcm16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-        }
-        socket.send(pcm16.buffer);
+        socket.send(pcm);
       };
 
-      source.connect(processor);
-      processor.connect(gainNode);
-      gainNode.connect(audioContext.destination);
+      // Output buffer stays silent (zeros), keeping the audio graph pulled without echo
+      source.connect(workletNode);
+      workletNode.connect(audioContext.destination);
     };
 
     socket.onmessage = (message) => {
@@ -187,7 +246,6 @@ const startRecording = async () => {
         if (!text) return;
 
         if (data.end_of_turn === true) {
-          // When format_turns=true, AssemblyAI may emit unformatted then formatted for the same turn_order
           if (data.turn_is_formatted === false && typeof data.turn_order === 'number') {
             currentPartial.value = text;
             return;
@@ -279,6 +337,10 @@ const saveTranscription = async () => {
     errorMessage.value = 'Could not save live transcription.';
   }
 };
+
+onMounted(() => {
+  loadAudioDevices();
+});
 
 onBeforeUnmount(() => {
   stopRecording();
