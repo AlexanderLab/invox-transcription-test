@@ -10,6 +10,7 @@ export const handler = async (event: any) => {
     if (!email || !password) {
       return {
         statusCode: 400,
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: "Email and password are required" }),
       };
     }
@@ -28,6 +29,7 @@ export const handler = async (event: any) => {
 
     return {
       statusCode: 200,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         message: "User registered successfully. Please check your email for the confirmation code.",
         userSub: response.UserSub,
@@ -37,6 +39,7 @@ export const handler = async (event: any) => {
     console.error("Register Error:", error);
     return {
       statusCode: 400,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: error.message || "Error registering user" }),
     };
   }

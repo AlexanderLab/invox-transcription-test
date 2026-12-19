@@ -10,6 +10,7 @@ export const handler = async (event: any) => {
     if (!email || !code) {
       return {
         statusCode: 400,
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: "Email and confirmation code are required" }),
       };
     }
@@ -24,6 +25,7 @@ export const handler = async (event: any) => {
 
     return {
       statusCode: 200,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         message: "Account confirmed successfully. You can now log in.",
       }),
@@ -32,6 +34,7 @@ export const handler = async (event: any) => {
     console.error("Confirm Error:", error);
     return {
       statusCode: 400,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: error.message || "Error confirming account" }),
     };
   }

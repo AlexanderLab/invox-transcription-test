@@ -10,6 +10,7 @@ export const handler = async (event: any) => {
     if (!email || !password) {
       return {
         statusCode: 400,
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: "Email and password are required" }),
       };
     }
@@ -40,6 +41,7 @@ export const handler = async (event: any) => {
 
     return {
       statusCode: 200,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         message: "Login successful",
         userId,
@@ -54,6 +56,7 @@ export const handler = async (event: any) => {
     console.error("Login Error:", error);
     return {
       statusCode: 400,
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: error.message || "Error logging in" }),
     };
   }

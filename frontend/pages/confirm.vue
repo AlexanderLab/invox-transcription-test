@@ -40,7 +40,11 @@ const confirm = async () => {
     });
     router.push('/login');
   } catch (err) {
-    error.value = err.data?.message || err.message;
+    let data = err?.data;
+    if (typeof data === 'string') {
+      try { data = JSON.parse(data); } catch { /* ignore */ }
+    }
+    error.value = data?.message || err?.message || 'Error confirming account';
   }
 };
 </script>

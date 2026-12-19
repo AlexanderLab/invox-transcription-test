@@ -13,7 +13,8 @@
         </div>
         <div class="mb-6">
           <label class="block text-gray-700 text-sm font-bold mb-2">Password</label>
-          <input v-model="form.password" type="password" class="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 mb-3" required>
+          <input v-model="form.password" type="password" class="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 mb-1" required>
+          <p class="text-gray-500 text-xs mb-2">Min. 8 characters with uppercase, lowercase, number, and symbol.</p>
         </div>
         <div class="flex items-center justify-between">
           <button class="bg-brand-primary hover:bg-brand-secondary text-white font-bold py-2 px-4 rounded transition-colors" type="submit">
@@ -45,7 +46,11 @@ const register = async () => {
     // Redirect to confirm with email as query param
     router.push({ path: '/confirm', query: { email: form.value.email } });
   } catch (err) {
-    error.value = err.data?.message || err.message;
+    let data = err?.data;
+    if (typeof data === 'string') {
+      try { data = JSON.parse(data); } catch { /* ignore */ }
+    }
+    error.value = data?.message || err?.message || 'Error registering user';
   }
 };
 </script>
